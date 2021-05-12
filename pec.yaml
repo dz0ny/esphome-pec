@@ -1,0 +1,153 @@
+esphome:
+  name: pec
+  platform: ESP32
+  board: featheresp32
+  platformio_options:
+      board_build.f_cpu: 240000000L
+
+<<: !include display.yaml
+<<: !include common.yaml
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: ESP IP Address
+      id: ipaddr
+    ssid:
+      name: ESP Connected SSID
+      id: wifissid
+    bssid:
+      name: ESP Connected BSSID
+    mac_address:
+      name: ESP Mac Wifi Address
+
+sensor:
+  - platform: wifi_signal
+    name: "RSSI"
+    update_interval: 10s
+    id: wifirssi
+
+  - platform: dallas
+    index: 0
+    name: "Pec"
+    id: "tpec"
+    dallas_id: pec_hub
+
+  - platform: dallas
+    index: 0
+    name: "Bojler"
+    id: "tbojler"
+    dallas_id: bojler_hub
+
+  - platform: rotary_encoder
+    id: rotacija
+    pin_a: GPIO27
+    pin_b: GPIO26
+    on_clockwise:
+      - lambda: |-
+            if(!id(nastavi)){
+              id(tft).show_next_page();
+            }else{
+              if (id(nastavi_pec)){
+                if (id(temperatura_pec) >= 71) {
+                  id(temperatura_pec) = 30;
+                } else {
+                  id(temperatura_pec) += 1;
+                }
+              }
+              if (id(nastavi_bojler)){
+                  if (id(temperatura_bojler) >= 71) {
+                    id(temperatura_bojler) = 30;
+                  } else {
+                    id(temperatura_bojler) += 1;
+                  }
+              }
+            }
+      - component.update: tft
+    on_anticlockwise:
+      - lambda: |-
+            if(!id(nastavi)){
+              id(tft).show_prev_page();
+            }else{
+              if (id(nastavi_pec)){
+                if (id(temperatura_pec) <= 29) {
+                  id(temperatura_pec) = 70;
+                } else {
+                  id(temperatura_pec) -= 1;
+                }
+              }
+              if (id(nastavi_bojler)){
+                  if (id(temperatura_bojler) <= 29) {
+                    id(temperatura_bojler) = 70;
+                  } else {
+                    id(temperatura_bojler) -= 1;
+                  }
+              }
+            }
+      - component.update: tft
+
+binary_sensor:
+  - platform: status
+    id: system_status
+  - platform: gpio
+    pin:
+      number: GPIO25
+      inverted: true
+    id: gumb
+
+    on_click:
+      - then:
+          - lambda: |-
+              if (id(on_pec)){
+                id(nastavi_pec) = !id(nastavi_pec);
+                id(nastavi_bojler) = false;
+                id(nastavi) = !id(nastavi);
+              }
+              if (id(on_bojler)){
+                id(nastavi_bojler) = !id(nastavi_bojler);
+                id(nastavi_pec) = false;
+                id(nastavi) = !id(nastavi);
+              }
+          - component.update: tft
+
+interval:
+  - interval: 3s
+    then:
+      - display.page.show_next: tft
+  - interval: 5s
+    then:
+      - script.execute: check_mode
+script:
+  - id: check_mode
+    then:
+      - lambda: |-
+          // nevarno
+          if (id(tpec).get_temp_c() >= 80){
+            id(stanje) = 666;
+            id(pumpa).publish_state(false);
+            ESP_LOGD("termostat", "Prevroce");
+          }else{
+            // grej ce je pec dovolj topla
+            if (id(tpec).get_temp_c() > id(temperatura_pec)){
+              // ce je pec na splosno bolj topla od bojlerja
+              if (id(tpec).get_temp_c() > id(tbojler).get_temp_c()){
+                // ce je bojler hladnjeji od nastavljene temeprature
+                if (id(tbojler).get_temp_c() < id(temperatura_bojler)){
+                  id(pumpa).publish_state(true);
+                  ESP_LOGD("termostat", "Vkljucujem crpalko");
+                }else{
+                  id(stanje) = 3;
+                  id(pumpa).publish_state(false);
+                  ESP_LOGD("termostat", "Izklucujem crpalko, temperatura dosezena");
+                }
+              }else{
+                id(stanje) = 2;
+                id(pumpa).publish_state(false);
+                ESP_LOGD("termostat", "Izkljucume crpalko, pec hladnejsa od bojlerja");
+              }
+            }else{
+              id(stanje) = 1;
+              id(pumpa).publish_state(false);
+              ESP_LOGD("termostat", "Izkljucume crpalko, pec hladnejsa od nastavitve");
+            }
+          }
